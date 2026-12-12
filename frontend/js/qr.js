@@ -26,6 +26,8 @@ const validationMessages = {
   invalid_social_username: 'Please enter a valid social media username.',
   invalid_hostname: 'Please enter a valid website hostname.',
   invalid_message: 'Please enter a valid message.',
+  validation_unavailable: 'Could not check this input right now. Please try again.',
+  invalid_validation_response: 'The validation service returned an unexpected response. Please try again.',
 };
 
 function escapeHtml(value) {
@@ -39,6 +41,19 @@ function escapeHtml(value) {
 
 function getValidationMessage(issue) {
   return validationMessages[issue] || 'An unknown validation error occurred.';
+}
+
+function isValidationResponse(result) {
+  return Boolean(
+    result &&
+    typeof result === 'object' &&
+    !Array.isArray(result) &&
+    typeof result.valid === 'boolean' &&
+    Object.prototype.hasOwnProperty.call(result, 'normalized') &&
+    (result.normalized === null || typeof result.normalized === 'string') &&
+    Array.isArray(result.issues) &&
+    result.issues.every((issue) => typeof issue === 'string')
+  );
 }
 
 function updateValidationUI(result) {
@@ -79,11 +94,11 @@ function updateQualityUI(result) {
   if (!contrastEl || !sizeEl || !logoEl) return;
 
   if (result?.error) {
-    contrastEl.innerHTML = 'Contrast: <span class="muted">—</span>';
-    sizeEl.innerHTML = 'Module size: <span class="muted">—</span>';
-    logoEl.innerHTML = 'Logo impact: <span class="muted">—</span>';
+    contrastEl.innerHTML = 'Color contrast: <span class="muted">—</span>';
+    sizeEl.innerHTML = 'QR pattern size: <span class="muted">—</span>';
+    logoEl.innerHTML = 'Logo size: <span class="muted">—</span>';
     if (scoreEl) {
-      scoreEl.innerHTML = 'Overall Score: <span class="muted">—</span>';
+      scoreEl.innerHTML = 'Score: <span class="muted">—</span>';
     }
     if (recommendationsEl) {
       recommendationsEl.innerHTML = '';
@@ -104,12 +119,12 @@ function updateQualityUI(result) {
   const logoText = logo?.status || '—';
   const scoreText = result?.score != null ? `${result.score} / 100` : '—';
 
-  contrastEl.innerHTML = `Contrast: <span class="muted">${escapeHtml(contrastText)}</span>`;
-  sizeEl.innerHTML = `Module size: <span class="muted">${escapeHtml(moduleText)}</span>`;
-  logoEl.innerHTML = `Logo impact: <span class="muted">${escapeHtml(logoText)}</span>`;
+  contrastEl.innerHTML = `Color contrast: <span class="muted">${escapeHtml(contrastText)}</span>`;
+  sizeEl.innerHTML = `QR pattern size: <span class="muted">${escapeHtml(moduleText)}</span>`;
+  logoEl.innerHTML = `Logo size: <span class="muted">${escapeHtml(logoText)}</span>`;
 
   if (scoreEl) {
-    scoreEl.innerHTML = `Overall Score: <span class="muted">${escapeHtml(scoreText)}</span>`;
+    scoreEl.innerHTML = `Score: <span class="muted">${escapeHtml(scoreText)}</span>`;
   }
 
   if (recommendationsEl) {
@@ -117,7 +132,9 @@ function updateQualityUI(result) {
     if (recommendations.length) {
       recommendations.forEach((item) => {
         const li = document.createElement('li');
-        li.textContent = item;
+        li.textContent = item === 'Reduce logo size below 18%.'
+          ? 'Try reducing the logo to 18% or smaller.'
+          : item;
         recommendationsEl.appendChild(li);
       });
     } else {
@@ -138,8 +155,16 @@ class QRGenerator {
     // instance of QRCodeStyling
     this.qrCode = null;
     this.logoDataUrl = null;
+    this._logoUploadToken = 0;
+    this._pendingLogoRemovalRender = null;
+    this._lastEffectiveEcc = null;
     this._debounceTimer = null;
+    this._generationToken = 0;
+    this._validationCache = new Map();
+    this._pendingValidations = new Map();
     this.explicitEcc = false;
+    this._validateInput = options.validateInput || validateInput;
+    this._analyzeQR = options.analyzeQR || analyzeQR;
 
     this._onGenerated = options.onGenerated || (() => {});
   }
@@ -173,6 +198,7 @@ class QRGenerator {
     this.eccEl = f.querySelector('#ecc');
     this.logoInput = f.querySelector('#logo-upload');
     this.logoPreviewEl = f.querySelector('#logo-preview');
+    this.removeLogoBtn = f.querySelector('#remove-logo');
 
     console.log('Logo input detected:', Boolean(this.logoInput));
 
@@ -218,6 +244,9 @@ class QRGenerator {
         console.log('Logo change event fired');
         this._handleLogoUpload(e);
       });
+    }
+    if (this.removeLogoBtn) {
+      this.removeLogoBtn.addEventListener('click', () => this.removeUploadedLogo());
     }
   }
 
@@ -370,19 +399,26 @@ class QRGenerator {
     if (styles.ecc) this.explicitEcc = true;
 
     try {
-      await this.generate();
-      this._renderThemeSuggestion(this.suggestedTheme, 'Theme applied to the QR preview.');
+      const generated = await this.generate();
+      this._renderThemeSuggestion(
+        this.suggestedTheme,
+        generated
+          ? 'Theme applied to the QR preview.'
+          : 'Theme settings were applied, but the QR preview was blocked by input validation.'
+      );
     } catch (error) {
       this._renderThemeSuggestion(this.suggestedTheme, error?.message || 'Unable to apply this theme.');
     }
   }
 
   async _handleLogoUpload(e) {
+    const uploadToken = ++this._logoUploadToken;
     const file = e.target.files && e.target.files[0];
     console.log('Logo file selected:', file);
     if (!file) {
       this.logoDataUrl = null;
       if (this.logoPreviewEl) this.logoPreviewEl.textContent = 'No logo uploaded';
+      if (this.removeLogoBtn) this.removeLogoBtn.hidden = true;
       this._debounceGenerate();
       return;
     }
@@ -391,38 +427,124 @@ class QRGenerator {
       console.warn('Uploaded file is not an image; logo will be skipped.');
       this.logoDataUrl = null;
       if (this.logoPreviewEl) this.logoPreviewEl.textContent = 'No logo uploaded';
+      if (this.removeLogoBtn) this.removeLogoBtn.hidden = true;
       this._debounceGenerate();
       return;
     }
 
     const reader = new FileReader();
     reader.onload = async () => {
+      if (uploadToken !== this._logoUploadToken) return;
       const nextDataUrl = reader.result;
       console.log('FileReader finished');
       console.log('reader.result:', nextDataUrl ? nextDataUrl.slice(0, 80) : nextDataUrl);
 
       if (typeof nextDataUrl === 'string' && nextDataUrl.startsWith('data:image/')) {
         try {
-          this.logoDataUrl = await this._prepareLogoDataUrl(nextDataUrl, Number((this.sizeEl && this.sizeEl.value) || this.size) || this.size);
+          const preparedLogoDataUrl = await this._prepareLogoDataUrl(nextDataUrl, Number((this.sizeEl && this.sizeEl.value) || this.size) || this.size);
+          if (uploadToken !== this._logoUploadToken) return;
+          this.logoDataUrl = preparedLogoDataUrl;
           if (this.logoPreviewEl) this.logoPreviewEl.textContent = file.name;
+          if (this.removeLogoBtn) this.removeLogoBtn.hidden = false;
           console.log('logoDataUrl assigned');
           this._debounceGenerate();
         } catch (error) {
+          if (uploadToken !== this._logoUploadToken) return;
           console.warn('Could not process uploaded logo:', error);
           this.logoDataUrl = null;
           if (this.logoPreviewEl) this.logoPreviewEl.textContent = 'No logo uploaded';
+          if (this.removeLogoBtn) this.removeLogoBtn.hidden = true;
           this._debounceGenerate();
         }
       } else {
         console.warn('Uploaded logo did not produce a usable data URL; image will be skipped.');
         this.logoDataUrl = null;
         if (this.logoPreviewEl) this.logoPreviewEl.textContent = 'No logo uploaded';
+        if (this.removeLogoBtn) this.removeLogoBtn.hidden = true;
         this._debounceGenerate();
       }
     };
 
+    reader.onerror = () => {
+      if (uploadToken !== this._logoUploadToken) return;
+      this.logoDataUrl = null;
+      if (this.logoPreviewEl) this.logoPreviewEl.textContent = 'No logo uploaded';
+      if (this.removeLogoBtn) this.removeLogoBtn.hidden = true;
+      this._debounceGenerate();
+    };
+
     console.log('FileReader started');
     reader.readAsDataURL(file);
+  }
+
+  removeUploadedLogo() {
+    const hadLogo = Boolean(this.logoDataUrl || (this.logoInput && this.logoInput.value));
+    this._logoUploadToken += 1;
+    clearTimeout(this._debounceTimer);
+    if (this.logoInput) this.logoInput.value = '';
+    this.logoDataUrl = null;
+    if (this.logoPreviewEl) this.logoPreviewEl.textContent = 'No logo uploaded';
+    if (this.removeLogoBtn) this.removeLogoBtn.hidden = true;
+
+    if (hadLogo) {
+      // Re-render after removal; the validation cache avoids repeating a check
+      // when the payload itself has not changed.
+      this._pendingLogoRemovalRender = this.generate({
+        errorCorrectionLevel: this._lastEffectiveEcc
+      });
+    }
+  }
+
+  async _waitForPendingLogoRemoval() {
+    const pendingRender = this._pendingLogoRemovalRender;
+    if (!pendingRender) return;
+    await pendingRender;
+    if (this._pendingLogoRemovalRender === pendingRender) {
+      this._pendingLogoRemovalRender = null;
+    }
+  }
+
+  async _validateForGeneration(type, value) {
+    const key = JSON.stringify([type, value]);
+    if (this._validationCache.has(key)) return this._validationCache.get(key);
+    if (this._pendingValidations.has(key)) return this._pendingValidations.get(key);
+
+    const validationPromise = (async () => {
+      let result;
+      try {
+        result = await this._validateInput(type, value);
+      } catch (error) {
+        const validationError = new Error('validation_unavailable');
+        validationError.cause = error;
+        throw validationError;
+      }
+
+      if (!isValidationResponse(result)) {
+        throw new Error('invalid_validation_response');
+      }
+
+      // Reuse both successful and explicitly invalid results until the input changes.
+      this._validationCache.set(key, result);
+      // Keep this cache bounded during long editing sessions.
+      if (this._validationCache.size > 50) {
+        this._validationCache.delete(this._validationCache.keys().next().value);
+      }
+      return result;
+    })();
+
+    this._pendingValidations.set(key, validationPromise);
+    try {
+      return await validationPromise;
+    } finally {
+      if (this._pendingValidations.get(key) === validationPromise) {
+        this._pendingValidations.delete(key);
+      }
+    }
+  }
+
+  _clearQrPreview() {
+    this.qrCode = null;
+    if (this.previewContainer) this.previewContainer.replaceChildren();
   }
 
   async _prepareLogoDataUrl(dataUrl, qrSize) {
@@ -742,26 +864,44 @@ class QRGenerator {
   }
 
   // Generate or update the QR using QRCodeStyling
-  async generate() {
+  async generate({ errorCorrectionLevel = null } = {}) {
     if (!window.QRCodeStyling) {
       console.warn('qr-code-styling not found. Include QRCodeStyling before using qr.js');
-      return;
+      return false;
     }
 
     console.log('generate() called');
+    const generationToken = ++this._generationToken;
 
     const payload = this.buildPayload();
     const type = this.typeEl?.value || "text";
     const validationType = this._getValidationType(type);
     const validationValue = validationType ? this._getValidationValue(type) : payload;
 
-    if (validationType) {
-      try {
-        const result = await validateInput(validationType, validationValue);
-        updateValidationUI(result);
-      } catch (error) {
-        updateValidationUI({ valid: false, normalized: null, issues: [error?.message || 'validation_error'] });
-      }
+    if (!validationType) {
+      updateValidationUI({ valid: false, normalized: null, issues: ['unsupported_type'] });
+      this._clearQrPreview();
+      return false;
+    }
+
+    let validationResult;
+    try {
+      validationResult = await this._validateForGeneration(validationType, validationValue);
+    } catch (error) {
+      if (generationToken !== this._generationToken) return false;
+      const issue = error?.message === 'invalid_validation_response'
+        ? 'invalid_validation_response'
+        : 'validation_unavailable';
+      updateValidationUI({ valid: false, normalized: null, issues: [issue] });
+      this._clearQrPreview();
+      return false;
+    }
+
+    if (generationToken !== this._generationToken) return false;
+    updateValidationUI(validationResult);
+    if (!validationResult.valid) {
+      this._clearQrPreview();
+      return false;
     }
 
     const size = Number((this.sizeEl && this.sizeEl.value) || this.size) || this.size;
@@ -776,7 +916,9 @@ class QRGenerator {
     const image = typeof this.logoDataUrl === 'string' && this.logoDataUrl.startsWith('data:image/')
       ? this.logoDataUrl
       : undefined;
-    const effectiveEcc = image && !this.explicitEcc ? 'H' : this._getCorrectLevel(ecc);
+    const logoSize = 0.32;
+    const effectiveEcc = errorCorrectionLevel || (image && !this.explicitEcc ? 'H' : this._getCorrectLevel(ecc));
+    this._lastEffectiveEcc = effectiveEcc;
 
     console.log('Image included in QR options:', Boolean(image));
 
@@ -803,7 +945,7 @@ class QRGenerator {
       },
       imageOptions: {
         crossOrigin: 'anonymous',
-        imageSize: 0.32,
+        imageSize: logoSize,
         margin: 1
       }
     };
@@ -829,11 +971,12 @@ class QRGenerator {
       this.qrCode.append(this.previewContainer);
     }
     try {
-      const quality = await analyzeQR(payload, {
+      const quality = await this._analyzeQR(payload, {
         fg,
         bg,
         size,
         logo: this.logoDataUrl || null,
+        logo_pct: image ? logoSize * 100 : 0,
         margin,
         ecc: effectiveEcc
       });
@@ -845,27 +988,40 @@ class QRGenerator {
 
     // notify caller
     this._onGenerated();
+    return true;
   }
 
   // Download helpers using QRCodeStyling's download API
   async downloadPNG(filename = 'aiqr.png') {
-    if (!this.qrCode) { this.generate(); }
+    await this._waitForPendingLogoRemoval();
+    if (!await this.generate() || !this.qrCode) return false;
     const name = (filename || 'aiqr.png').replace(/\.png$/i,'');
     try{
       this.qrCode.download({ name, extension: 'png' });
+      return true;
     }catch(e){
       // older API signature fallback
-      if(typeof this.qrCode.download === 'function') this.qrCode.download('png');
+      if(typeof this.qrCode.download === 'function') {
+        this.qrCode.download('png');
+        return true;
+      }
+      return false;
     }
   }
 
   async downloadSVG(filename = 'aiqr.svg') {
-    if (!this.qrCode) { this.generate(); }
+    await this._waitForPendingLogoRemoval();
+    if (!await this.generate() || !this.qrCode) return false;
     const name = (filename || 'aiqr.svg').replace(/\.svg$/i,'');
     try{
       this.qrCode.download({ name, extension: 'svg' });
+      return true;
     }catch(e){
-      if(typeof this.qrCode.download === 'function') this.qrCode.download('svg');
+      if(typeof this.qrCode.download === 'function') {
+        this.qrCode.download('svg');
+        return true;
+      }
+      return false;
     }
   }
 

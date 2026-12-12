@@ -120,6 +120,7 @@
               <label for="logo-upload">Upload Logo</label>
               <input id="logo-upload" name="logo" type="file" accept=".png,.jpg,.jpeg,.svg,.webp,image/png,image/jpeg,image/svg+xml,image/webp">
               <div id="logo-preview" aria-hidden="true">No logo uploaded</div>
+              <button type="button" id="remove-logo" class="btn btn-secondary" aria-controls="logo-upload logo-preview qr-preview" hidden>Remove Uploaded Logo</button>
             </div>
 
             <div class="form-actions">
@@ -147,15 +148,15 @@
             </article>
 
             <article class="card" id="quality-card" aria-labelledby="quality-heading">
-              <h3 id="quality-heading">Scan Quality</h3>
+              <h3 id="quality-heading">Scan Readiness</h3>
               <p id="quality-score">
-                Overall Score:
+                Score:
                 <span class="muted">—</span>
               </p>
               <ul>
-                <li id="quality-contrast">Contrast: <span class="muted">—</span></li>
-                <li id="quality-size">Module size: <span class="muted">—</span></li>
-                <li id="quality-logo">Logo impact: <span class="muted">—</span></li>
+                <li id="quality-contrast">Color contrast: <span class="muted">—</span></li>
+                <li id="quality-size">QR pattern size: <span class="muted">—</span></li>
+                <li id="quality-logo">Logo size: <span class="muted">—</span></li>
               </ul>
               <ul id="quality-recommendations" aria-live="polite"></ul>
             </article>

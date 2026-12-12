@@ -19,12 +19,14 @@ async def download(req: DownloadIn):
 
     The heavy lifting is performed by `backend.services.download_service`.
     """
-    fmt = req.format.lower()
+    fmt = req.format.strip().lower()
     try:
         content, mime = await svc_render_download(req.payload, fmt, req.options or {})
         # content should be bytes-like
         return StreamingResponse(iter([content]), media_type=mime, headers={
             'Content-Disposition': f'attachment; filename="qr.{fmt}"'
         })
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail='QR rendering failed.') from exc
