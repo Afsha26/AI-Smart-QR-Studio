@@ -60,6 +60,7 @@ def create_app() -> FastAPI:
     else:
         # Local frontend development origins documented by the project.
         origins = [
+            'https://ai-smart-qr-studio-frontend.vercel.app',
             'http://localhost:3000',
             'http://127.0.0.1:3000',
             'http://localhost:8001',
