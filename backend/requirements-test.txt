@@ -1,0 +1,6 @@
+-r requirements.txt
+
+# Dependencies used by the automated backend test suite.
+httpx==0.28.1
+Pillow==12.3.0
+pytest==9.2.0

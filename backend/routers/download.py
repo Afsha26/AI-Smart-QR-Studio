@@ -1,20 +1,17 @@
+import logging
+
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
 from fastapi.responses import StreamingResponse
 
+from backend.models.requests import QRDownloadRequest
 from backend.services.download_service import render_download as svc_render_download
 
 router = APIRouter()
-
-
-class DownloadIn(BaseModel):
-    payload: str
-    format: str = 'png'
-    options: dict | None = None
+logger = logging.getLogger(__name__)
 
 
 @router.post('/')
-async def download(req: DownloadIn):
+async def download(req: QRDownloadRequest):
     """Render a QR in the requested format and stream it back as a file.
 
     The heavy lifting is performed by `backend.services.download_service`.
@@ -29,4 +26,5 @@ async def download(req: DownloadIn):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
+        logger.exception("Unexpected failure while rendering QR download")
         raise HTTPException(status_code=500, detail='QR rendering failed.') from exc

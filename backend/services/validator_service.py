@@ -244,7 +244,39 @@ async def validate_vcard(value: str) -> Dict[str, Any]:
     if not re.search(r"(?im)^FN:.*$", trimmed):
         issues.append("invalid_vcard")
 
-    return {"valid": not issues, "normalized": trimmed or None, "issues": issues}
+    # The frontend emits these optional contact properties as typed values.
+    # Validate them too; otherwise malformed email, phone, or website data can
+    # pass the vCard structure check and be embedded in the generated QR code.
+    normalized_vcard = trimmed
+
+    def normalize_property(pattern: str, normalizer) -> None:
+        nonlocal normalized_vcard
+
+        def replace(match: re.Match[str]) -> str:
+            prefix, property_value = match.groups()
+            normalized_value, property_issues = normalizer(property_value)
+            issues.extend(property_issues)
+            return f"{prefix}{normalized_value if normalized_value else property_value}"
+
+        normalized_vcard = re.sub(pattern, replace, normalized_vcard)
+
+    normalize_property(
+        r"(?im)^(EMAIL(?:;[^:]*)?:)(.*)$",
+        _validate_email_regex,
+    )
+
+    def normalize_phone_property(phone: str) -> Tuple[Optional[str], List[str]]:
+        normalized_phone = _normalize_phone(phone)
+        return normalized_phone, [] if normalized_phone else ["invalid_phone"]
+
+    normalize_property(r"(?im)^(TEL(?:;[^:]*)?:)(.*)$", normalize_phone_property)
+    normalize_property(r"(?im)^(URL:)(.*)$", _normalize_url)
+
+    return {
+        "valid": not issues,
+        "normalized": normalized_vcard or None,
+        "issues": list(dict.fromkeys(issues)),
+    }
 
 
 async def validate_location(latitude: Any, longitude: Any) -> Dict[str, Any]:

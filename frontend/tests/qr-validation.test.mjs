@@ -13,7 +13,7 @@ function fakeElement() {
 }
 
 function makeHarness({ validationResult, validationError } = {}) {
-  const calls = { validation: 0, analysis: 0, created: 0, appended: 0, updated: 0, downloaded: [] };
+  const calls = { validation: 0, analysis: 0, created: 0, appended: 0, updated: 0, downloaded: [], qrPayloads: [] };
   const elements = new Map();
   for (const id of [
     'validation-status', 'validation-list', 'quality-contrast', 'quality-size',
@@ -26,7 +26,7 @@ function makeHarness({ validationResult, validationError } = {}) {
   };
   globalThis.window = {
     QRCodeStyling: class {
-      constructor(options) { this.options = options; calls.created += 1; }
+      constructor(options) { this.options = options; calls.created += 1; calls.qrPayloads.push(options.data); }
       append() { calls.appended += 1; }
       update(options) { this.options = options; calls.updated += 1; }
       download(options) { calls.downloaded.push(options); }
@@ -86,6 +86,16 @@ test('explicitly invalid input clears and does not generate a QR', async (t) => 
   assert.equal(calls.previewCleared, true);
   assert.match(elements.get('validation-status').innerHTML, /Validation failed/);
   assert.equal(elements.get('validation-list').children[0].textContent, 'Please enter some text.');
+});
+
+test('generated QR uses the backend normalized payload', async (t) => {
+  const { generator, calls } = makeHarness({
+    validationResult: { valid: true, normalized: 'normalized text', issues: [] },
+  });
+  t.after(() => { delete globalThis.document; delete globalThis.window; });
+
+  assert.equal(await generator.generate(), true);
+  assert.deepEqual(calls.qrPayloads, ['normalized text']);
 });
 
 test('validation API failure blocks QR generation and shows a useful message', async (t) => {

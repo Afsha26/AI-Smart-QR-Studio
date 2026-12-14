@@ -10,6 +10,7 @@ import asyncio
 import inspect
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -45,9 +46,9 @@ load_dotenv(dotenv_path=os.path.join(_backend_dir, ".env"))
 load_dotenv(dotenv_path=os.path.join(_project_root, ".env"))
 
 DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
-DEFAULT_TEMPERATURE = float(os.getenv("GEMINI_TEMPERATURE", "0.4"))
-MAX_OUTPUT_TOKENS = int(os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "1024"))
-REQUEST_TIMEOUT = float(os.getenv("GEMINI_REQUEST_TIMEOUT", "60"))
+DEFAULT_TEMPERATURE = 0.4
+MAX_OUTPUT_TOKENS = 1024
+REQUEST_TIMEOUT = 60.0
 
 _API_KEY_PATTERN = re.compile(r"(?i)(AIza[0-9A-Za-z_-]{20,})")
 _KEY_VALUE_PATTERN = re.compile(
@@ -90,6 +91,23 @@ class GeminiConfigurationError(GeminiServiceError):
     """Raised when the Gemini configuration is missing or invalid."""
 
 
+def _read_numeric_setting(name: str, default: int | float, *, integer: bool = False) -> int | float:
+    """Read and validate a numeric setting when the AI service is constructed."""
+    raw_value = os.getenv(name)
+    if raw_value is None:
+        return default
+    try:
+        value = int(raw_value) if integer else float(raw_value)
+    except (TypeError, ValueError) as exc:
+        raise GeminiConfigurationError(f"{name} must be a valid number.") from exc
+
+    if not math.isfinite(value) or value < 0 or (value == 0 and name != "GEMINI_TEMPERATURE"):
+        raise GeminiConfigurationError(f"{name} must be greater than zero.")
+    if name == "GEMINI_TEMPERATURE" and value > 2:
+        raise GeminiConfigurationError("GEMINI_TEMPERATURE must be between 0 and 2.")
+    return value
+
+
 class GeminiAuthenticationError(GeminiConfigurationError):
     """Raised when the Gemini API key is rejected."""
 
@@ -119,9 +137,21 @@ class GeminiService:
     ) -> None:
         self._api_key = api_key or os.getenv("GEMINI_API_KEY")
         self._model = model or DEFAULT_MODEL
-        self._temperature = temperature if temperature is not None else DEFAULT_TEMPERATURE
-        self._max_output_tokens = max_output_tokens or MAX_OUTPUT_TOKENS
-        self._request_timeout = request_timeout if request_timeout is not None else REQUEST_TIMEOUT
+        self._temperature = (
+            temperature
+            if temperature is not None
+            else _read_numeric_setting("GEMINI_TEMPERATURE", DEFAULT_TEMPERATURE)
+        )
+        self._max_output_tokens = (
+            max_output_tokens
+            if max_output_tokens is not None
+            else _read_numeric_setting("GEMINI_MAX_OUTPUT_TOKENS", MAX_OUTPUT_TOKENS, integer=True)
+        )
+        self._request_timeout = (
+            request_timeout
+            if request_timeout is not None
+            else _read_numeric_setting("GEMINI_REQUEST_TIMEOUT", REQUEST_TIMEOUT)
+        )
         self._client: Any | None = None
 
         self._validate_configuration()

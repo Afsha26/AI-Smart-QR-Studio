@@ -88,6 +88,48 @@ export async function validateInput(type, value) {
   }
 }
 
+// Phase 1 compatibility adapter: the current backend accepts only { type, value }.
+// Keep structured form data at the frontend boundary and convert it here until
+// Phase 2 updates the backend contract to accept structured data.
+export function toLegacyValidationRequest(type, data, payload = '') {
+  const optional = (value) => value == null ? '' : String(value);
+  switch (type) {
+    case 'url': return { type: 'url', value: optional(data.url) };
+    case 'text': return { type: 'text', value: optional(data.text) };
+    case 'email': return { type: 'email', value: optional(data.address) };
+    case 'phone': return { type: 'phone', value: optional(data.number) };
+    case 'sms':
+      return { type: 'sms', value: data.message ? `${data.number}|${data.message}` : optional(data.number) };
+    case 'wifi':
+      return {
+        type: 'wifi',
+        // The legacy backend's NOPASS branch accepts the SSID as a scalar.
+        value: data.encryption === 'NOPASS'
+          ? optional(data.ssid)
+          : `${optional(data.ssid)}|${optional(data.password)}|${optional(data.encryption)}`,
+      };
+    case 'whatsapp':
+      return { type: 'whatsapp', value: data.message ? `${data.number}|${data.message}` : optional(data.number) };
+    case 'maps': return { type: 'url', value: payload };
+    case 'contact': return { type: 'vcard', value: payload };
+    case 'social': return { type: 'social', value: `${optional(data.platform)}:${optional(data.handle)}` };
+    default: return { type, value: payload };
+  }
+}
+
+export async function validateStructuredInput(type, data, payload = '') {
+  // The legacy scalar contract uses delimiters for multi-field values. Refuse
+  // values it cannot represent faithfully instead of validating truncated data.
+  if (['sms', 'whatsapp'].includes(type) && data.message?.includes('|')) {
+    return { valid: false, normalized: null, issues: ['invalid_message'] };
+  }
+  if (type === 'wifi' && (data.ssid?.includes('|') || data.password?.includes('|'))) {
+    return { valid: false, normalized: null, issues: ['invalid_wifi'] };
+  }
+  const request = toLegacyValidationRequest(type, data, payload);
+  return validateInput(request.type, request.value);
+}
+
 // validateURL: validate and sanitize a URL using backend rules
 export async function validateURL(url) {
   return validateInput('url', url);
