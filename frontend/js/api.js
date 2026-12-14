@@ -3,7 +3,11 @@
 // Uses async/await and central request helper with timeout and error handling
 
 const DEFAULT_TIMEOUT = 15000; // ms
-const API_BASE = 'http://127.0.0.1:8000';
+// Local backend — uncomment while developing against your local API.
+// const API_BASE = 'http://127.0.0.1:8000';
+
+// Deployed Render backend.
+const API_BASE = 'https://ai-smart-qr-studio.onrender.com';
 
 // Helper: central fetch wrapper with JSON handling, timeout, and errors
 async function request(path, { method = 'GET', body = null, headers = {}, timeout = DEFAULT_TIMEOUT, expectBlob = false } = {}) {
