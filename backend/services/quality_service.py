@@ -146,7 +146,22 @@ async def analyze_quality(payload: str, options: Dict[str, Any]) -> Dict[str, An
 
     fg = options.get('fg') or '#000000'
     bg = options.get('bg') or '#ffffff'
-    size = int(options.get('size') or 512)
+    raw_size = options.get('size', 512)
+    if raw_size is None:
+        size = 512
+    elif isinstance(raw_size, bool):
+        raise ValueError('size must be a positive integer.')
+    elif isinstance(raw_size, int):
+        size = raw_size
+    elif isinstance(raw_size, str):
+        try:
+            size = int(raw_size.strip())
+        except ValueError as exc:
+            raise ValueError('size must be a positive integer.') from exc
+    else:
+        raise ValueError('size must be a positive integer.')
+    if size <= 0:
+        raise ValueError('size must be a positive integer.')
     logo = options.get('logo')
     logo_pct = options.get('logo_pct')
 

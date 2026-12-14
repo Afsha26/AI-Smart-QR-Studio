@@ -3,10 +3,13 @@ import logging
 import unittest
 from unittest.mock import Mock
 
+import pytest
+
 from backend.services.gemini_service import (
     DEFAULT_MODEL,
     GeminiAPIError,
     GeminiAuthenticationError,
+    GeminiConfigurationError,
     GeminiModelError,
     GeminiQuotaError,
     GeminiResponseError,
@@ -135,3 +138,23 @@ class GeminiServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("GEMINI_TEMPERATURE", "not-a-number"),
+        ("GEMINI_TEMPERATURE", "3"),
+        ("GEMINI_MAX_OUTPUT_TOKENS", "0"),
+        ("GEMINI_REQUEST_TIMEOUT", "nan"),
+    ],
+)
+def test_invalid_numeric_configuration_is_a_safe_service_error(monkeypatch, setting, value):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv(setting, value)
+
+    with pytest.raises(GeminiConfigurationError) as exc_info:
+        GeminiService()
+
+    assert setting in str(exc_info.value)
+    assert value not in str(exc_info.value)

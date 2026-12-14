@@ -13,10 +13,11 @@ import sys
 from typing import List
 from urllib.parse import urlsplit, urlunsplit
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from dotenv import load_dotenv
 
@@ -28,9 +29,29 @@ if _project_root not in sys.path:
 load_dotenv(dotenv_path=os.path.join(_backend_dir, '.env'))
 load_dotenv(dotenv_path=os.path.join(_project_root, '.env'))
 
-LOG_LEVEL = os.getenv('LOG_LEVEL', 'INFO')
+def _configured_log_level() -> int:
+    configured = os.getenv('LOG_LEVEL', 'INFO').upper()
+    level = getattr(logging, configured, None)
+    return level if isinstance(level, int) else logging.INFO
+
+
+def _configured_port() -> int:
+    configured = os.getenv('PORT', '8000')
+    try:
+        port = int(configured)
+    except (TypeError, ValueError) as exc:
+        raise ValueError('PORT must be an integer between 1 and 65535.') from exc
+    if not 1 <= port <= 65535:
+        raise ValueError('PORT must be an integer between 1 and 65535.')
+    return port
+
+
+_raw_log_level = os.getenv('LOG_LEVEL', 'INFO')
+LOG_LEVEL = _configured_log_level()
 logging.basicConfig(level=LOG_LEVEL)
 logger = logging.getLogger('aiqr.backend')
+if not isinstance(getattr(logging, _raw_log_level.upper(), None), int):
+    logger.warning('Invalid LOG_LEVEL; using INFO.')
 
 
 def create_app() -> FastAPI:
@@ -89,20 +110,26 @@ def create_app() -> FastAPI:
     # Exception handlers
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError):
-        logger.warning('Validation error: %s %s', request.url, exc)
+        # Do not log or return the submitted body: it can contain personal data
+        # or credentials. Keep only the safe field path and validation code.
+        errors = [
+            {
+                'loc': error.get('loc', ()),
+                'type': error.get('type', 'value_error'),
+            }
+            for error in exc.errors()
+        ]
+        logger.warning('Request validation failed: %s %s (%d issue(s))', request.method, request.url.path, len(errors))
         return JSONResponse(status_code=422, content={
             'success': False,
             'data': None,
             'error': 'Invalid request',
-            'metadata': {
-                'detail': exc.errors(),
-                'body': exc.body,
-            },
+            'metadata': {'detail': errors},
         })
 
-    @app.exception_handler(HTTPException)
-    async def http_exception_handler(request: Request, exc: HTTPException):
-        logger.warning('HTTP error: %s %s -> %s', request.method, request.url, exc.detail)
+    @app.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+        logger.warning('HTTP error: %s %s status=%d', request.method, request.url.path, exc.status_code)
         message = exc.detail if isinstance(exc.detail, str) else 'Request failed'
         return JSONResponse(status_code=exc.status_code, content={
             'success': False,
@@ -129,4 +156,4 @@ app = create_app()
 if __name__ == '__main__':
     # Allow running with `python backend/main.py` for quick development
     import uvicorn
-    uvicorn.run('backend.main:app', host='0.0.0.0', port=int(os.getenv('PORT', 8000)), reload=True)
+    uvicorn.run('backend.main:app', host='0.0.0.0', port=_configured_port(), reload=True)

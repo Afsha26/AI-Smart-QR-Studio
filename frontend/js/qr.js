@@ -1,6 +1,105 @@
 // QR generator module migrated to `qr-code-styling`
 // Exports: QRGenerator class and a default `init` helper
-import { analyzeQR, generateAITheme, validateInput } from "./api.js";
+import { analyzeQR, generateAITheme, validateInput, toLegacyValidationRequest, validateStructuredInput } from "./api.js";
+
+export const QR_FORM_FIELDS = {
+  url: [{ name: 'url', label: 'Website URL', type: 'url', required: true, placeholder: 'https://example.com' }],
+  text: [{ name: 'text', label: 'Text content', type: 'textarea', required: true, placeholder: 'Enter the text to encode' }],
+  email: [
+    { name: 'address', label: 'Email address', type: 'email', required: true, placeholder: 'name@example.com' },
+    { name: 'subject', label: 'Subject', type: 'text', placeholder: 'Optional email subject' },
+    { name: 'body', label: 'Body', type: 'textarea', placeholder: 'Optional email message' },
+  ],
+  phone: [{ name: 'number', label: 'Phone number', type: 'tel', required: true, placeholder: '+14155550123' }],
+  sms: [
+    { name: 'number', label: 'Phone number', type: 'tel', required: true, placeholder: '+14155550123' },
+    { name: 'message', label: 'Message', type: 'textarea', placeholder: 'Optional SMS message' },
+  ],
+  wifi: [
+    { name: 'ssid', label: 'Network name (SSID)', type: 'text', required: true, placeholder: 'Your WiFi network name' },
+    { name: 'encryption', label: 'Encryption type', type: 'select', required: true, options: ['WPA', 'WPA2', 'WPA3', 'WEP', 'NOPASS'] },
+    { name: 'password', label: 'Password', type: 'password', placeholder: 'At least 8 characters for secured networks' },
+    { name: 'hidden', label: 'Hidden network', type: 'checkbox' },
+  ],
+  whatsapp: [
+    { name: 'number', label: 'WhatsApp phone number', type: 'tel', required: true, placeholder: '14155550123' },
+    { name: 'message', label: 'Message', type: 'textarea', placeholder: 'Optional WhatsApp message' },
+  ],
+  maps: [{ name: 'query', label: 'Place or search query', type: 'text', required: true, placeholder: 'New Delhi' }],
+  contact: [
+    { name: 'full_name', label: 'Full name', type: 'text', required: true, placeholder: 'Asha Rao' },
+    { name: 'phone', label: 'Phone', type: 'tel', placeholder: '+14155550123' },
+    { name: 'email', label: 'Email', type: 'email', placeholder: 'asha@example.com' },
+    { name: 'organization', label: 'Organization', type: 'text', placeholder: 'Company or organization' },
+    { name: 'website', label: 'Website', type: 'url', placeholder: 'https://example.com' },
+    { name: 'address', label: 'Address', type: 'textarea', placeholder: 'Street, city, region' },
+  ],
+  social: [
+    { name: 'platform', label: 'Platform', type: 'select', required: true, options: ['instagram', 'facebook', 'x', 'twitter', 'linkedin', 'github', 'youtube'] },
+    { name: 'handle', label: 'Username or handle', type: 'text', required: true, placeholder: 'myhandle' },
+  ],
+};
+
+const trimValue = (value) => String(value ?? '').trim();
+const escapeWifiField = (value) => String(value ?? '').replace(/[\\;,:]/g, (character) => `\\${character}`);
+const escapeVCardField = (value) => String(value ?? '')
+  .replace(/\\/g, '\\\\')
+  .replace(/\r\n|\r|\n/g, '\\n')
+  .replace(/([,;])/g, '\\$1');
+
+export function collectQrData(type, form) {
+  const read = (name) => {
+    const field = form?.elements?.namedItem?.(name) || form?.elements?.[name];
+    if (!field) return '';
+    return field.type === 'checkbox' ? Boolean(field.checked) : field.value;
+  };
+  const optional = (name) => trimValue(read(name)) || null;
+
+  switch (type) {
+    case 'url': return { url: trimValue(read('url')) };
+    case 'text': return { text: String(read('text') ?? '') };
+    case 'email': return { address: trimValue(read('address')), subject: optional('subject'), body: optional('body') };
+    case 'phone': return { number: trimValue(read('number')) };
+    case 'sms': return { number: trimValue(read('number')), message: optional('message') };
+    case 'wifi': return {
+      ssid: trimValue(read('ssid')),
+      password: optional('password'),
+      encryption: trimValue(read('encryption')).toUpperCase(),
+      hidden: Boolean(read('hidden')),
+    };
+    case 'whatsapp': return { number: trimValue(read('number')), message: optional('message') };
+    case 'maps': return { query: trimValue(read('query')) };
+    case 'contact': return {
+      full_name: trimValue(read('full_name')),
+      phone: optional('phone'),
+      email: optional('email'),
+      organization: optional('organization'),
+      website: optional('website'),
+      address: optional('address'),
+    };
+    case 'social': return { platform: trimValue(read('platform')).toLowerCase(), handle: trimValue(read('handle')) };
+    default: return {};
+  }
+}
+
+function renderField(field, value, type) {
+  const id = `qr-${type}-${field.name.replaceAll('_', '-')}`;
+  const required = field.required ? ' required' : '';
+  const optional = field.required ? '' : ' <span class="field-optional">(optional)</span>';
+  if (field.type === 'checkbox') {
+    return `<div class="dynamic-field dynamic-field-checkbox"><input id="${id}" name="${field.name}" type="checkbox"${value ? ' checked' : ''}><label for="${id}">${field.label}</label></div>`;
+  }
+  if (field.type === 'select') {
+    const options = field.options.map((option) => `<option value="${option}"${value === option ? ' selected' : ''}>${option}</option>`).join('');
+    return `<div class="dynamic-field"><label for="${id}">${field.label}${optional}</label><select id="${id}" name="${field.name}"${required}>${options}</select></div>`;
+  }
+  const placeholder = field.placeholder ? ` placeholder="${field.placeholder}"` : '';
+  const safeValue = String(value ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const input = field.type === 'textarea'
+    ? `<textarea id="${id}" name="${field.name}" rows="3"${placeholder}${required}>${safeValue}</textarea>`
+    : `<input id="${id}" name="${field.name}" type="${field.type}" value="${safeValue}"${placeholder}${required}>`;
+  return `<div class="dynamic-field"><label for="${id}">${field.label}${optional}</label>${input}</div>`;
+}
 
 const validationMessages = {
   invalid_url: 'Please enter a valid website URL.',
@@ -164,6 +263,12 @@ class QRGenerator {
     this._pendingValidations = new Map();
     this.explicitEcc = false;
     this._validateInput = options.validateInput || validateInput;
+    this._validateStructuredInput = options.validateStructuredInput || (options.validateInput
+      ? (type, data, payload) => {
+        const request = toLegacyValidationRequest(type, data, payload);
+        return this._validateInput(request.type, request.value);
+      }
+      : validateStructuredInput);
     this._analyzeQR = options.analyzeQR || analyzeQR;
 
     this._onGenerated = options.onGenerated || (() => {});
@@ -176,6 +281,7 @@ class QRGenerator {
 
     this._bindElements();
     this._attachEvents();
+    this._renderTypeFields(this._renderedType);
 
     // create a container for the QR canvas/SVG and append QRCodeStyling once
     this._createPreviewContainer();
@@ -187,7 +293,9 @@ class QRGenerator {
   _bindElements() {
     const f = this.form;
     this.typeEl = f.querySelector('#qr-type');
-    this.contentEl = f.querySelector('#content');
+    this.dynamicFieldsEl = f.querySelector('#dynamic-fields');
+    this._formDataByType = new Map();
+    this._renderedType = this.typeEl?.value || 'text';
     this.sizeEl = f.querySelector('#size');
     this.fgColorEl = f.querySelector('#fg-color');
     this.bgColorEl = f.querySelector('#bg-color');
@@ -218,6 +326,10 @@ class QRGenerator {
     this.form.addEventListener('change', (event) => {
       if (event.target && event.target.id === 'logo-upload') {
         return;
+      }
+      if (event.target && event.target.id === 'qr-type') {
+        this._rememberCurrentTypeData();
+        this._renderTypeFields(event.target.value);
       }
       this._debounceGenerate();
     });
@@ -253,6 +365,19 @@ class QRGenerator {
   _debounceGenerate() {
     clearTimeout(this._debounceTimer);
     this._debounceTimer = setTimeout(() => this.generate(), this.debounceMs);
+  }
+
+  _rememberCurrentTypeData() {
+    if (!this._renderedType || !this.form) return;
+    this._formDataByType.set(this._renderedType, collectQrData(this._renderedType, this.form));
+  }
+
+  _renderTypeFields(type) {
+    if (!this.dynamicFieldsEl) return;
+    const fields = QR_FORM_FIELDS[type] || QR_FORM_FIELDS.text;
+    const previous = this._formDataByType.get(type) || {};
+    this.dynamicFieldsEl.innerHTML = fields.map((field) => renderField(field, previous[field.name], type)).join('');
+    this._renderedType = type;
   }
 
   _getApplicableThemeStyles(theme) {
@@ -504,7 +629,7 @@ class QRGenerator {
     }
   }
 
-  async _validateForGeneration(type, value) {
+  async _validateForGeneration(type, value, validate = () => this._validateInput(type, value)) {
     const key = JSON.stringify([type, value]);
     if (this._validationCache.has(key)) return this._validationCache.get(key);
     if (this._pendingValidations.has(key)) return this._pendingValidations.get(key);
@@ -512,7 +637,7 @@ class QRGenerator {
     const validationPromise = (async () => {
       let result;
       try {
-        result = await this._validateInput(type, value);
+        result = await validate();
       } catch (error) {
         const validationError = new Error('validation_unavailable');
         validationError.cause = error;
@@ -663,133 +788,94 @@ class QRGenerator {
     }
   }
 
-  _getValidationValue(type) {
-    const get = (name) => {
-      const el = this.form.elements[name];
-      if (!el) return null;
-      return el.value;
-    };
-
-    const content = (this.contentEl && this.contentEl.value) || '';
-
-    switch ((type || '').toLowerCase()) {
-      case 'sms': {
-        const number = get('sms_number') || get('phone') || content.trim();
-        const message = get('sms_body') || '';
-        return `${number}|${message}`.trim();
-      }
-      case 'whatsapp': {
-        const number = get('whatsapp_number') || content.trim();
-        const text = get('whatsapp_text') || '';
-        return `${number}|${text}`.trim();
-      }
-      case 'wifi': {
-        const ssid = get('wifi_ssid') || '';
-        const password = get('wifi_password') || '';
-        const encryption = get('wifi_encryption') || get('wifi_type') || 'WPA';
-        return `${ssid}|${password}|${encryption}`;
-      }
-      case 'social':
-        return content.trim();
-      default:
-        return content;
-    }
-  }
-
-  // Build payload string based on available form fields. Falls back to `#content`.
-  buildPayload() {
-    const type = (this.typeEl && this.typeEl.value) || 'text';
-    const get = (name) => {
-      const el = this.form.elements[name];
-      if (!el) return null;
-      return el.value;
-    };
-
-    const content = (this.contentEl && this.contentEl.value) || '';
-
+  // Serialize collected type-specific data using the current QR payload formats.
+  buildPayload(data = collectQrData(this.typeEl?.value || 'text', this.form), type = this.typeEl?.value || 'text') {
     switch (type) {
       case 'url':
-        return content.trim();
+        return data.url;
       case 'text':
-        return content;
+        return data.text;
       case 'email': {
-        const email = get('email') || content.trim();
-        const subject = get('subject') || '';
-        const body = get('body') || '';
-        let mailto = `mailto:${encodeURIComponent(email)}`;
+        let mailto = `mailto:${encodeURIComponent(data.address)}`;
         const params = new URLSearchParams();
-        if (subject) params.set('subject', subject);
-        if (body) params.set('body', body);
+        if (data.subject) params.set('subject', data.subject);
+        if (data.body) params.set('body', data.body);
         const qs = params.toString();
         if (qs) mailto += `?${qs}`;
         return mailto;
       }
       case 'phone': {
-        const phone = get('phone') || content.trim();
-        return `tel:${phone}`;
+        return `tel:${data.number}`;
       }
       case 'sms': {
-        const number = get('sms_number') || get('phone') || '';
-        const msg = get('sms_body') || '';
-        let sms = `sms:${number}`;
-        if (msg) sms += `?body=${encodeURIComponent(msg)}`;
+        let sms = `sms:${data.number}`;
+        if (data.message) sms += `?body=${encodeURIComponent(data.message)}`;
         return sms;
       }
       case 'wifi': {
-        // Expect fields: wifi_ssid, wifi_password, wifi_encryption, wifi_hidden
-        const ssid = get('wifi_ssid') || '';
-        const pass = get('wifi_password') || '';
-        const typeEnc = get('wifi_encryption') || get('wifi_type') || 'WPA';
-        const hidden = get('wifi_hidden') || 'false';
         // Format: WIFI:T:WPA;S:mynetwork;P:mypass;H:true;;
-        return `WIFI:T:${typeEnc};S:${ssid};P:${pass};H:${hidden};;`;
+        return `WIFI:T:${data.encryption};S:${escapeWifiField(data.ssid)};P:${escapeWifiField(data.password || '')};H:${data.hidden ? 'true' : 'false'};;`;
       }
       case 'whatsapp': {
-        const number = get('whatsapp_number') || content.trim();
-        const text = get('whatsapp_text') || '';
-        let url = `https://wa.me/${number}`;
-        if (text) url += `?text=${encodeURIComponent(text)}`;
+        let url = `https://wa.me/${data.number}`;
+        if (data.message) url += `?text=${encodeURIComponent(data.message)}`;
         return url;
       }
       case 'maps': {
         // Use Google Maps search query param
-        const query = get('maps_query') || content.trim();
-        const encoded = encodeURIComponent(query);
+        const encoded = encodeURIComponent(data.query);
         return `https://www.google.com/maps/search/?api=1&query=${encoded}`;
       }
       case 'contact': {
         // vCard generation
-        const fn = get('vcard_fullname') || get('vcard_name') || '';
-        const given = get('vcard_first') || '';
-        const family = get('vcard_last') || '';
-        const org = get('vcard_org') || '';
-        const title = get('vcard_title') || '';
-        const tel = get('vcard_tel') || get('phone') || '';
-        const email = get('vcard_email') || '';
-        const url = get('vcard_url') || '';
-        const adr = get('vcard_address') || '';
-
         const lines = [];
         lines.push('BEGIN:VCARD');
         lines.push('VERSION:3.0');
-        if (fn) lines.push(`FN:${fn}`);
-        if (given || family) lines.push(`N:${family};${given};;;`);
-        if (org) lines.push(`ORG:${org}`);
-        if (title) lines.push(`TITLE:${title}`);
-        if (tel) lines.push(`TEL;TYPE=VOICE,WORK,MSG:${tel}`);
-        if (email) lines.push(`EMAIL:${email}`);
-        if (adr) lines.push(`ADR:${adr}`);
-        if (url) lines.push(`URL:${url}`);
+        if (data.full_name) lines.push(`FN:${escapeVCardField(data.full_name)}`);
+        if (data.organization) lines.push(`ORG:${escapeVCardField(data.organization)}`);
+        if (data.phone) lines.push(`TEL;TYPE=VOICE,WORK,MSG:${escapeVCardField(data.phone)}`);
+        if (data.email) lines.push(`EMAIL:${escapeVCardField(data.email)}`);
+        if (data.address) lines.push(`ADR:${escapeVCardField(data.address)}`);
+        if (data.website) lines.push(`URL:${escapeVCardField(data.website)}`);
         lines.push('END:VCARD');
         return lines.join('\n');
       }
       case 'social':
-        // Expect a JSON-style or newline-separated list in content
-        return content;
+        return `${data.platform}:${data.handle}`;
       default:
-        return content;
+        return '';
     }
   }
+  _applyBackendNormalization(type, data, normalized) {
+    if (typeof normalized !== 'string') return this.buildPayload(data, type);
+    switch (type) {
+      case 'url':
+      case 'text':
+      case 'maps':
+      case 'contact':
+        return normalized;
+      case 'email':
+        return this.buildPayload({ ...data, address: normalized }, type);
+      case 'phone':
+        return this.buildPayload({ ...data, number: normalized }, type);
+      case 'sms':
+      case 'whatsapp': {
+        const [number, ...messageParts] = normalized.split('|');
+        return this.buildPayload({ ...data, number, message: messageParts.join('|') || null }, type);
+      }
+      case 'wifi': {
+        const [ssid, password, encryption] = normalized.split('|');
+        return this.buildPayload({ ...data, ssid, password: password || null, encryption: encryption || data.encryption }, type);
+      }
+      case 'social': {
+        const [platform, ...handleParts] = normalized.split(':');
+        return this.buildPayload({ ...data, platform, handle: handleParts.join(':') }, type);
+      }
+      default:
+        return this.buildPayload(data, type);
+    }
+  }
+
   // Map ECC letter to string acceptable by qr-code-styling
   _getCorrectLevel(eccValue) {
     const m = (eccValue || 'M').toUpperCase();
@@ -873,10 +959,10 @@ class QRGenerator {
     console.log('generate() called');
     const generationToken = ++this._generationToken;
 
-    const payload = this.buildPayload();
     const type = this.typeEl?.value || "text";
+    const data = collectQrData(type, this.form);
+    let payload = this.buildPayload(data, type);
     const validationType = this._getValidationType(type);
-    const validationValue = validationType ? this._getValidationValue(type) : payload;
 
     if (!validationType) {
       updateValidationUI({ valid: false, normalized: null, issues: ['unsupported_type'] });
@@ -886,7 +972,7 @@ class QRGenerator {
 
     let validationResult;
     try {
-      validationResult = await this._validateForGeneration(validationType, validationValue);
+      validationResult = await this._validateStructuredForGeneration(type, data, payload);
     } catch (error) {
       if (generationToken !== this._generationToken) return false;
       const issue = error?.message === 'invalid_validation_response'
@@ -903,6 +989,7 @@ class QRGenerator {
       this._clearQrPreview();
       return false;
     }
+    payload = this._applyBackendNormalization(type, data, validationResult.normalized);
 
     const size = Number((this.sizeEl && this.sizeEl.value) || this.size) || this.size;
     const fg = (this.fgColorEl && this.fgColorEl.value) || '#000000';
@@ -989,6 +1076,12 @@ class QRGenerator {
     // notify caller
     this._onGenerated();
     return true;
+  }
+
+  async _validateStructuredForGeneration(type, data, payload) {
+    const request = toLegacyValidationRequest(type, data, payload);
+    return this._validateForGeneration(request.type, request.value, () =>
+      this._validateStructuredInput(type, data, payload));
   }
 
   // Download helpers using QRCodeStyling's download API

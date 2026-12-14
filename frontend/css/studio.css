@@ -48,7 +48,12 @@ form#qr-form{display:flex;flex-direction:column;gap:14px}
 .form-group{display:flex;flex-direction:column;gap:8px}
 #remove-logo[hidden]{display:none}
 label{font-weight:600;font-size:0.95rem}
-input[type="text"],input[type="color"],select,textarea,input[type="file"],input[type="number"],input[type="range"]{padding:10px;border-radius:10px;border:1px solid rgba(15,23,42,0.06);background:transparent;color:var(--text)}
+input[type="text"],input[type="email"],input[type="tel"],input[type="url"],input[type="password"],input[type="color"],select,textarea,input[type="file"],input[type="number"],input[type="range"]{padding:10px;border-radius:10px;border:1px solid rgba(15,23,42,0.06);background:transparent;color:var(--text)}
+.dynamic-field{display:flex;flex-direction:column;gap:6px}
+.field-optional{font-size:.82rem;font-weight:400;color:var(--muted)}
+.dynamic-field-checkbox{flex-direction:row;align-items:center;gap:10px}
+.dynamic-field-checkbox input{width:18px;height:18px}
+.dynamic-field-checkbox label{cursor:pointer}
 textarea{resize:vertical}
 .form-actions{display:flex;gap:10px;flex-wrap:wrap}
 .form-actions button{background:linear-gradient(90deg,var(--primary),var(--secondary));color:#fff;padding:10px 14px;border-radius:10px;border:0;font-weight:700;cursor:pointer}
@@ -92,6 +97,10 @@ video{width:100%;border-radius:10px;border:1px solid var(--glass-border);backgro
 
 /* Ensure controls never cause horizontal overflow inside the sticky panel */
 .studio-panel input[type="text"],
+.studio-panel input[type="email"],
+.studio-panel input[type="tel"],
+.studio-panel input[type="url"],
+.studio-panel input[type="password"],
 .studio-panel input[type="color"],
 .studio-panel select,
 .studio-panel textarea,
